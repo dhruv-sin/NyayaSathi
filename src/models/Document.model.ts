@@ -1,0 +1,56 @@
+import mongoose, { Schema, Document as MongooseDocument } from 'mongoose';
+
+export interface Idocs extends MongooseDocument {
+  url: string;
+  status: 'UPLOADED' | 'EXTRACTING_TEXT' | 'CHUNKING' | 'COMPLETED' | 'FAILED';
+  pages: {
+    processedPages: number;
+    totalPages: number;
+  };
+  failedReason: string | null;
+  fileHash: string;
+  createdAt: Date;
+  updatedAt: Date;
+}
+
+const DocumentSchema = new Schema<Idocs>(
+  {
+    url: {
+      type: String,
+      required: true,
+      unique: true,
+    },
+    status: {
+      type: String,
+      enum: ['UPLOADED', 'EXTRACTING_TEXT', 'CHUNKING', 'COMPLETED', 'FAILED'],
+      default: 'UPLOADED',
+      required: true,
+    },
+    pages: {
+      processedPages: {
+        type: Number,
+        required: true,
+        default: 0,
+      },
+      totalPages: {
+        type: Number,
+        required: true,
+      },
+    },
+    failedReason: {
+      type: String,
+      default: null,
+    },
+    fileHash: {
+      type: String,
+      required: true,
+      unique: true,
+      index: true,
+    },
+  },
+  {
+    timestamps: true,
+  }
+);
+
+export const Document = mongoose.model<Idocs>('Document', DocumentSchema);
