@@ -3,3 +3,12 @@ dist/
 .env
 npm-debug.log
 .DS_Store
+# Python Microservice
+ml_worker/venv/
+ml_worker/__pycache__/
+*.py[cod]
+*$py.class
+
+# Environment Variables (Crucial: Never push Upstash/MongoDB URIs!)
+.env
+ml_worker/.env
