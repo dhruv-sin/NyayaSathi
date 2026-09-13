@@ -12,6 +12,7 @@ from langchain_text_splitters import RecursiveCharacterTextSplitter
 import google.generativeai as genai
 from qdrant_client import QdrantClient
 from qdrant_client.models import VectorParams, Distance, PointStruct
+import time
 
 load_dotenv()
 monggo_client = MongoClient(os.getenv("MONGODB_URI"))
@@ -88,9 +89,10 @@ def start_worker():
                 )
                 continue
                 
+            # ... (previous code) ...
             print("Generating Embeddings in Batches & Storing in Qdrant...")
             points = []
-            BATCH_SIZE = 50 # Batching to prevent timeouts and rate limits
+            BATCH_SIZE = 50 
             
             for i in range(0, len(text_chunks), BATCH_SIZE):
                 batch_chunks = text_chunks[i : i + BATCH_SIZE]
@@ -118,11 +120,15 @@ def start_worker():
                             },
                         )
                     )
+                
+                # THE THROTTLE: Check if there are still more chunks left to process
+                if i + BATCH_SIZE < len(text_chunks):
+                    print("⏳ Google API Limit reached. Pausing for 60 seconds...")
+                    time.sleep(60) 
                     
             # Upsert all points to the Vector DB at once
             qdrant.upsert(collection_name=COLLECTION_NAME, points=points)
             print(f"✅ Indexed {len(points)} vectors in Qdrant.")
-            
             doc_coll.update_one(
                 {"_id": ObjectId(document_id)},
                 {
