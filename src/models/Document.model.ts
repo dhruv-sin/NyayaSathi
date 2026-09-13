@@ -11,6 +11,8 @@ export interface Idocs extends MongooseDocument {
   fileHash: string;
   createdAt: Date;
   updatedAt: Date;
+  extractedText?: string;
+  chunks?: string[];
 }
 
 const DocumentSchema = new Schema<Idocs>(
@@ -46,6 +48,15 @@ const DocumentSchema = new Schema<Idocs>(
       required: true,
       unique: true,
       index: true,
+    },
+    extractedText: {
+      type: String,
+      required: false,
+    },
+    chunks: {
+      type: [String],
+      required: false,
+      default: [],
     },
   },
   {
