@@ -26,7 +26,7 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 qdrant = QdrantClient(url=os.getenv("QDRANT_URL"), api_key=os.getenv("QDRANT_API_KEY"))
 genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
 COLLECTION_NAME = "nyayasathi_cases"
-VECTOR_SIZE = 3072 # Updated to match gemini-embedding-001
+VECTOR_SIZE = 3072  # Updated to match gemini-embedding-001
 
 # Self-Healing Qdrant Initialization
 if not qdrant.collection_exists(COLLECTION_NAME):
@@ -45,6 +45,7 @@ else:
             vectors_config=VectorParams(size=VECTOR_SIZE, distance=Distance.COSINE),
         )
 
+
 def chunk_text(text, chunk_size=1000, overlap=200):
     text_splitter = RecursiveCharacterTextSplitter(
         chunk_size=chunk_size,
@@ -54,6 +55,7 @@ def chunk_text(text, chunk_size=1000, overlap=200):
     )
     chunks = text_splitter.split_text(text)
     return chunks
+
 
 def start_worker():
     print("🚀 ML Worker booted successfully.")
@@ -69,34 +71,40 @@ def start_worker():
 
             print(f"\n[⚡ TICKET RECEIVED] Document ID: {document_id}")
             absolute_target = PROJECT_ROOT / file_path
-            
+
             doc_coll.update_one(
                 {"_id": ObjectId(document_id)}, {"$set": {"status": "PROCESSING"}}
             )
-            
+
             doc = fitz.open(absolute_target)
             full_text = chr(12).join([page.get_text() for page in doc])
-            
+
             print("Chunking text...")
             text_chunks = chunk_text(full_text)
             print(f"Created {len(text_chunks)} chunks.")
-            
+
             if not text_chunks:
                 print("⚠️ No text extracted. Skipping embeddings.")
                 doc_coll.update_one(
                     {"_id": ObjectId(document_id)},
-                    {"$set": {"status": "COMPLETED", "extractedText": "", "chunks": []}}
+                    {
+                        "$set": {
+                            "status": "COMPLETED",
+                            "extractedText": "",
+                            "chunks": [],
+                        }
+                    },
                 )
                 continue
-                
+
             # ... (previous code) ...
             print("Generating Embeddings in Batches & Storing in Qdrant...")
             points = []
-            BATCH_SIZE = 50 
-            
+            BATCH_SIZE = 50
+
             for i in range(0, len(text_chunks), BATCH_SIZE):
                 batch_chunks = text_chunks[i : i + BATCH_SIZE]
-                
+
                 # Send 50 chunks to Gemini at the exact same time
                 response = genai.embed_content(
                     model="models/gemini-embedding-001",
@@ -105,7 +113,7 @@ def start_worker():
                 )
 
                 embeddings = response["embedding"]
-                
+
                 # Bundle the returned vectors into Qdrant Points
                 for j, (chunk, vector) in enumerate(zip(batch_chunks, embeddings)):
                     global_index = i + j
@@ -120,12 +128,12 @@ def start_worker():
                             },
                         )
                     )
-                
+
                 # THE THROTTLE: Check if there are still more chunks left to process
                 if i + BATCH_SIZE < len(text_chunks):
                     print("⏳ Google API Limit reached. Pausing for 60 seconds...")
-                    time.sleep(60) 
-                    
+                    time.sleep(60)
+
             # Upsert all points to the Vector DB at once
             qdrant.upsert(collection_name=COLLECTION_NAME, points=points)
             print(f"✅ Indexed {len(points)} vectors in Qdrant.")
@@ -143,6 +151,7 @@ def start_worker():
 
         except Exception as e:
             print(f"❌ Worker Error: {e}")
+
 
 if __name__ == "__main__":
     start_worker()
