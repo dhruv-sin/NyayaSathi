@@ -28,7 +28,7 @@ def search_case_law(query_text:str,top_k:int=3):
     )
 
     print(f"\n✅ Found {len(search_results.points)} relevant chunks:\n")
-    for index, hit in enumerate(search_results, 1):
+    for index, hit in enumerate(search_results.points, 1):
         # 'hit.score' is the math (cosine similarity score: 1.0 is a perfect match)
         print(f"--- MATCH {index} (Score: {hit.score:.4f}) ---")
         
