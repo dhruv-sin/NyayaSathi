@@ -1,54 +1,41 @@
 import os
 from dotenv import load_dotenv
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 from qdrant_client import QdrantClient
 
 load_dotenv()
 
 qdrant = QdrantClient(url=os.getenv("QDRANT_URL"), api_key=os.getenv("QDRANT_API_KEY"))
-genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 
 COLLECTION_NAME = "nyayasathi_cases"
 
 
-def search_case_law(query_text: str, top_k: int = 3):
-    print(f"searching for: {query_text}")
-    print("converting the query into enbedings")
-    response = genai.embed_content(
-        model="models/gemini-embedding-001",
-        content=query_text,
-        task_type="retrieval_query",
+def embede_query(query: str):
+    response = client.models.embed_content(
+        model="gemini-embedding-001",
+        contents=query,
+        config=types.EmbedContentConfig(task_type="RETRIEVAL_QUERY"),
     )
-    query_vector = response["embedding"]
+    return response.embeddings[0].values
 
-    print("searching for reference in DB")
+
+def vector_search(query_vector: list, k: int):
     search_results = qdrant.query_points(
-        collection_name=COLLECTION_NAME,
-        query=query_vector,
-        limit=top_k,  # How many chunks to return
-        with_payload=True,  # Crucial: We need the actual text back!
+        collection_name=COLLECTION_NAME, query=query_vector, limit=k, with_payload=True
     )
+    return search_results
 
-    print(f"\n✅ Found {len(search_results.points)} relevant chunks:\n")
-    for index, hit in enumerate(search_results.points, 1):
-        # 'hit.score' is the math (cosine similarity score: 1.0 is a perfect match)
-        print(f"--- MATCH {index} (Score: {hit.score:.4f}) ---")
 
-        # 'hit.payload' contains the dictionary we uploaded earlier
-        text = hit.payload.get("text", "")
-        doc_id = hit.payload.get("documentId", "")
-
-        print(f"Doc ID: {doc_id}")
-        print(f"Text Snippet: {text[:300]}...\n")
-    # --- NEW CODE: THE GENERATION PHASE ---
-    print("\n🧠 Synthesizing final answer with Gemini LLM...")
-
-    # 1. Combine all the retrieved chunks into one large text block
-    context_text = "\n\n".join(
-        [hit.payload.get("text", "") for hit in search_results.points]
+def generate_answer(prompt: str):
+    llm_response = client.models.generate_content(
+        model="gemini-3.6-flash", contents=prompt
     )
+    return llm_response
 
-    # 2. Build the strict prompt
+
+def generate_prompt(context_text: str, user_query: str):
     prompt = f"""
     You are NyayaSathi, a highly intelligent legal AI assistant.
     Answer the user's question using ONLY the context provided below from a legal document. 
@@ -58,22 +45,26 @@ def search_case_law(query_text: str, top_k: int = 3):
     {context_text}
     
     USER QUESTION: 
-    {query_text}
+    {user_query}
     
     FINAL ANSWER:
     """
+    return prompt
 
-    # 3. Ask the LLM to generate the answer using the exact model the API requested
-    model = genai.GenerativeModel("gemini-3.6-flash")
-    llm_response = model.generate_content(prompt)
+
+def search_case_law(query: str, k: int = 3):
+    query_vector = embede_query(query)
+    result = vector_search(query_vector, k)
+    context_text = "\n".join([hit.payload.get("text", "") for hit in result.points])
+    prompt_text = generate_prompt(context_text, query)
+    answer = generate_answer(prompt_text)
 
     print("\n================ NYAYASATHI'S ANSWER ================\n")
-    print(llm_response.text)
+    print(answer.text)
     print("\n=====================================================\n")
 
 
 if __name__ == "__main__":
-    # Test Query: Feel free to change this to something specific from your PDF!
     test_query = (
         "What is the supreme court's view on irretrievable breakdown of marriage?"
     )

@@ -8,11 +8,12 @@ import fitz  # to read pdf
 import redis  # to connect to node backend
 from pymongo import MongoClient  # to connect to mongoDB
 from bson.objectid import ObjectId  # to set mongoDB object id
-import google.generativeai as genai  # for LLM and embedding
+from google import genai#for LLM
+from google.genai import types
 from langchain_text_splitters import (
     RecursiveCharacterTextSplitter,
 )  # for chuking using tokens
-from qdrant_client import QdrantClient  # to connect to qdrant vectoe database
+from qdrant_client import QdrantClient  # to connect to qdrant vector database
 from qdrant_client.models import (
     VectorParams,
     Distance,
@@ -51,7 +52,7 @@ else:
         )
 
 # LLM connection
-genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
+client=genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -83,12 +84,12 @@ def generate_embeddings(chunks: list, document_id: str) -> list:
     for i in range(0, len(chunks), BATCH_SIZE):
         batch = chunks[i : i + BATCH_SIZE]
 
-        response = genai.embed_content(
-            model="models/gemini-embedding-001",
-            content=batch,
-            task_type="retrieval_document",
+        response = client.models.embed_content(
+            model="gemini-embedding-001",
+            contents=batch,
+            config=types.EmbedContentConfig(task_type="RETRIEVAL_DOCUMENT"),
         )
-        embeddings = response["embedding"]
+        embeddings = [emb.values for emb in response.embeddings]
 
         for j, (chunk, vector) in enumerate(zip(batch, embeddings)):
             global_index = i + j
@@ -116,7 +117,7 @@ def start_worker():
     print("🚀 ML Worker booted successfully.")
     print("🎧 Listening on 'nyayasathi-ocr-queue'...")
     while True:
-        document_id = None 
+        document_id = None
         try:
             queue_name, message = redis_client.blpop("nyayasathi-ocr-queue")
             task = json.loads(message)
