@@ -40,12 +40,14 @@ def search_case_law(query_text: str, top_k: int = 3):
 
         print(f"Doc ID: {doc_id}")
         print(f"Text Snippet: {text[:300]}...\n")
-   # --- NEW CODE: THE GENERATION PHASE ---
+    # --- NEW CODE: THE GENERATION PHASE ---
     print("\n🧠 Synthesizing final answer with Gemini LLM...")
-    
+
     # 1. Combine all the retrieved chunks into one large text block
-    context_text = "\n\n".join([hit.payload.get("text", "") for hit in search_results.points])
-    
+    context_text = "\n\n".join(
+        [hit.payload.get("text", "") for hit in search_results.points]
+    )
+
     # 2. Build the strict prompt
     prompt = f"""
     You are NyayaSathi, a highly intelligent legal AI assistant.
@@ -60,14 +62,16 @@ def search_case_law(query_text: str, top_k: int = 3):
     
     FINAL ANSWER:
     """
-    
+
     # 3. Ask the LLM to generate the answer using the exact model the API requested
-    model = genai.GenerativeModel('gemini-3.6-flash')
+    model = genai.GenerativeModel("gemini-3.6-flash")
     llm_response = model.generate_content(prompt)
-    
+
     print("\n================ NYAYASATHI'S ANSWER ================\n")
     print(llm_response.text)
     print("\n=====================================================\n")
+
+
 if __name__ == "__main__":
     # Test Query: Feel free to change this to something specific from your PDF!
     test_query = (

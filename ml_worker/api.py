@@ -15,16 +15,18 @@ COLLECTION_NAME = "nyayasathi_cases"
 # Initialize FastAPI App
 app = FastAPI(title="NyayaSathi ML Microservice")
 
+
 # Define the expected JSON payload
 class ChatQuery(BaseModel):
     question: str
     top_k: int = 3
 
+
 @app.post("/ask")
 def ask_case_law(query: ChatQuery):
     try:
         print(f"\n[API GET] New Question Received: {query.question}")
-        
+
         # 1. Embed the Question
         response = genai.embed_content(
             model="models/gemini-embedding-001",
@@ -42,8 +44,10 @@ def ask_case_law(query: ChatQuery):
         )
 
         # 3. Format Context
-        context_text = "\n\n".join([hit.payload.get("text", "") for hit in search_results.points])
-        
+        context_text = "\n\n".join(
+            [hit.payload.get("text", "") for hit in search_results.points]
+        )
+
         # 4. Prompt the LLM
         prompt = f"""
         You are NyayaSathi, a highly intelligent legal AI assistant.
@@ -58,20 +62,21 @@ def ask_case_law(query: ChatQuery):
         
         FINAL ANSWER:
         """
-        
-        model = genai.GenerativeModel('gemini-3.6-flash')
+
+        model = genai.GenerativeModel("gemini-3.6-flash")
         llm_response = model.generate_content(prompt)
-        
+
         # 5. Return JSON to Node.js
         return {
             "status": "success",
             "answer": llm_response.text,
-            "sources_used": len(search_results.points)
+            "sources_used": len(search_results.points),
         }
 
     except Exception as e:
         print(f"❌ API Error: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
 
 # To run this server, use the command below in the terminal:
 # uvicorn api:app --reload --port 8000

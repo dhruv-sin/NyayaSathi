@@ -24,7 +24,7 @@ const DocumentSchema = new Schema<Idocs>(
     },
     status: {
       type: String,
-      enum: ['UPLOADED', 'EXTRACTING_TEXT', 'CHUNKING', 'COMPLETED', 'FAILED'],
+      enum: ['UPLOADED', 'EXTRACTING_TEXT', 'CHUNKING','EMBEDDING', 'COMPLETED', 'FAILED'],
       default: 'UPLOADED',
       required: true,
     },
