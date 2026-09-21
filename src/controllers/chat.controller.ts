@@ -1,43 +1,66 @@
 import axios from 'axios';
 import { Request, Response } from 'express';
-import { asyncHandler } from '../utils/asyncHandler.util.js'; // Adjust this path to wherever your util lives
+import { asyncHandler } from '../utils/asyncHandler.util.js';
+import { ApiError } from '../utils/ApiError.util.js';
+import { ChatSession } from '../models/chat.model.js';
+import { ApiResponse } from '../utils/ApiResponse.util.js';
 
-interface ChatRequestBody {
-    question: string;
-    top_k?: number;
+interface ChatBodyStructure {
+  question: string;
+  documentID?: string[];
+  sessionID?: string;
 }
 
-export const chatWithNyayaSathi = asyncHandler(async (req: Request, res: Response) => {
-    const { question, top_k = 3 } = req.body as ChatRequestBody;
+interface PythonResponse {
+  answer: string;
+  sources_used: any;
+}
 
-    if (!question) {
-        return res.status(400).json({ 
-            success: false,
-            error: "Question is required" 
-        });
+const chatWithNyayaSathi = asyncHandler(async (req: Request, res: Response) => {
+  const { question, sessionID, documentID } = req.body as ChatBodyStructure;
+
+  if (!sessionID && (!documentID || documentID.length === 0)) {
+    throw new ApiError(400, 'SESSION ID OR DOCUMENT ID LIST MUST BE PRESENT');
+  }
+  if (!question) {
+    throw new ApiError(400, 'QUESTION IS REQUIRED');
+  }
+
+  let currentSession;
+
+  if (sessionID) {
+    currentSession = await ChatSession.findById(sessionID);
+    if (!currentSession) {
+      throw new ApiError(404, 'CHAT SESSION NOT FOUND');
     }
+  } else {
+    currentSession = await ChatSession.create({
+      documentIds: documentID,
+    });
+  }
 
-    console.log(`[NODE] Forwarding question to Python Brain: "${question}"`);
+  currentSession.messages.push({ role: 'USER', content: question });
+  await currentSession.save();
 
-    try {
-        // Forward the request to your FastAPI microservice
-        const pythonResponse = await axios.post('http://localhost:8000/ask', {
-            question: question,
-            top_k: top_k
-        });
+  const pythonResponse = await axios.post<PythonResponse>('http://localhost:8000/ask', {
+    question: question,
+    documents: currentSession.documentIds,
+    sessionID: currentSession._id,
+  });
 
-        // Send the Python response back to the frontend
-        return res.status(200).json({
-            success: true,
-            answer: pythonResponse.data.answer,
-            sources_used: pythonResponse.data.sources_used
-        });
+  currentSession.messages.push({
+    role: 'ASSISTANT',
+    content: pythonResponse.data.answer,
+  });
+  await currentSession.save();
 
-    } catch (error: any) {
-        console.error("❌ Gateway Error communicating with ML Worker:", error.message);
-        return res.status(500).json({ 
-            success: false, 
-            error: "Failed to communicate with NyayaSathi AI Engine." 
-        });
-    }
+ return res.status(200).json(
+  new ApiResponse(200, {
+    answer: pythonResponse.data.answer,
+    sources_used: pythonResponse.data.sources_used,
+    sessionID: currentSession._id
+  }, "SUCCESS")
+);
 });
+
+export { chatWithNyayaSathi };

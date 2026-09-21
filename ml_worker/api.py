@@ -2,14 +2,16 @@ import os
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 from dotenv import load_dotenv
-import google.generativeai as genai
+from google import genai
+from google.genai import types
 from qdrant_client import QdrantClient
+from qdrant_client.models import Filter, FieldCondition, MatchAny
 
 load_dotenv()
 
 # Initialize Clients
 qdrant = QdrantClient(url=os.getenv("QDRANT_URL"), api_key=os.getenv("QDRANT_API_KEY"))
-genai.configure(api_key=os.getenv("GEMINI_API_KEY"))
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 COLLECTION_NAME = "nyayasathi_cases"
 
 # Initialize FastAPI App
@@ -20,6 +22,8 @@ app = FastAPI(title="NyayaSathi ML Microservice")
 class ChatQuery(BaseModel):
     question: str
     top_k: int = 3
+    documents: list[str] = []
+    sessionID: str
 
 
 @app.post("/ask")
@@ -28,17 +32,27 @@ def ask_case_law(query: ChatQuery):
         print(f"\n[API GET] New Question Received: {query.question}")
 
         # 1. Embed the Question
-        response = genai.embed_content(
-            model="models/gemini-embedding-001",
-            content=query.question,
-            task_type="retrieval_query",
+        response = client.models.embed_content(
+            model="gemini-embedding-001",
+            contents=query.question,
+            config=types.EmbedContentConfig(task_type="RETRIEVAL_QUERY"),
         )
-        query_vector = response["embedding"]
+        query_vector = response.embeddings[0].values
 
+        search_filter = None
+        if query.documents:
+            search_filter = Filter(
+                must=[
+                    FieldCondition(
+                        key="documentId", match=MatchAny(any=query.documents)
+                    )
+                ]
+            )
         # 2. Vector Search
         search_results = qdrant.query_points(
             collection_name=COLLECTION_NAME,
             query=query_vector,
+            query_filter=search_filter,
             limit=query.top_k,
             with_payload=True,
         )
@@ -63,8 +77,9 @@ def ask_case_law(query: ChatQuery):
         FINAL ANSWER:
         """
 
-        model = genai.GenerativeModel("gemini-3.6-flash")
-        llm_response = model.generate_content(prompt)
+        llm_response = client.models.generate_content(
+            model="gemini-3.5-flash-lite", contents=prompt
+        )
 
         # 5. Return JSON to Node.js
         return {

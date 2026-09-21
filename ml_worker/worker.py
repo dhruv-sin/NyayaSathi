@@ -4,21 +4,22 @@ import time  # to delay 60 sec
 import uuid  # to generate point id
 from pathlib import Path  # to get access to the root directory
 from dotenv import load_dotenv  # to load environment variable
-import fitz  # to read pdf
+import pymupdf as fitz  # to read pdf
 import redis  # to connect to node backend
 from pymongo import MongoClient  # to connect to mongoDB
 from bson.objectid import ObjectId  # to set mongoDB object id
-from google import genai#for LLM
+from google import genai  # for LLM
 from google.genai import types
 from langchain_text_splitters import (
     RecursiveCharacterTextSplitter,
-)  # for chuking using tokens
+)
 from qdrant_client import QdrantClient  # to connect to qdrant vector database
 from qdrant_client.models import (
     VectorParams,
     Distance,
     PointStruct,
 )  # for setup of qdrant data stream
+from redis.exceptions import ConnectionError, TimeoutError
 
 load_dotenv()
 
@@ -27,11 +28,25 @@ mongo_client = MongoClient(os.getenv("MONGODB_URI"))
 db = mongo_client[os.getenv("DB_NAME")]
 doc_coll = db["documents"]
 
-# reddis connection
-redis_client = redis.Redis.from_url(os.getenv("REDIS_URI"), decode_responses=True)
+# redis connection
+redis_client = redis.Redis.from_url(
+    os.getenv("REDIS_URI"),
+    decode_responses=True,
+    retry_on_timeout=True,
+    health_check_interval=30,
+    socket_timeout=20,          # <-- Forces dead sockets to throw an error after 20s
+    socket_connect_timeout=15,  # <-- Fails fast if initial connection hangs
+    socket_keepalive=True       # <-- Enables OS-level TCP keepalives
+)
 
 # initialising qdrant
-qdrant = QdrantClient(url=os.getenv("QDRANT_URL"), api_key=os.getenv("QDRANT_API_KEY"))
+qdrant = QdrantClient(
+    url=os.getenv("QDRANT_URL"),
+    api_key=os.getenv("QDRANT_API_KEY"),
+    timeout=60.0,  # Extends socket read/write timeouts to 60s
+    prefer_grpc=False,  # Uses stable HTTPS
+    check_compatibility=False,
+)
 COLLECTION_NAME = "nyayasathi_cases"
 VECTOR_SIZE = 3072
 
@@ -40,6 +55,11 @@ if not qdrant.collection_exists(COLLECTION_NAME):
     qdrant.create_collection(
         collection_name=COLLECTION_NAME,
         vectors_config=VectorParams(size=VECTOR_SIZE, distance=Distance.COSINE),
+    )
+    qdrant.create_payload_index(
+        collection_name=COLLECTION_NAME,
+        field_name="documentId",
+        field_schema="keyword"
     )
 else:
     collection_size = qdrant.get_collection(COLLECTION_NAME).config.params.vectors.size
@@ -50,9 +70,14 @@ else:
             collection_name=COLLECTION_NAME,
             vectors_config=VectorParams(size=VECTOR_SIZE, distance=Distance.COSINE),
         )
+        qdrant.create_payload_index(
+            collection_name=COLLECTION_NAME,
+            field_name="documentId",
+            field_schema="keyword"
+        )
 
 # LLM connection
-client=genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
+client = genai.Client(api_key=os.getenv("GEMINI_API_KEY"))
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -116,13 +141,25 @@ def generate_embeddings(chunks: list, document_id: str) -> list:
 def start_worker():
     print("🚀 ML Worker booted successfully.")
     print("🎧 Listening on 'nyayasathi-ocr-queue'...")
+
     while True:
         document_id = None
         try:
-            queue_name, message = redis_client.blpop("nyayasathi-ocr-queue")
+            # 2. Block for at most 10 seconds at a time
+            pop_result = redis_client.blpop("nyayasathi-ocr-queue", timeout=10)
+
+            # If the queue was empty during the 10-second window, loop quietly
+            if not pop_result:
+                continue
+
+            queue_name, message = pop_result
             task = json.loads(message)
             document_id = task.get("documentId")
             file_path = task.get("filePath")
+
+            if not document_id or not file_path:
+                print("⚠️ Ticket missing documentId or filePath. Skipping.")
+                continue
 
             print(f"\n[⚡ TICKET RECEIVED] Document ID: {document_id}")
 
@@ -142,7 +179,6 @@ def start_worker():
                 )
                 continue
 
-            # REDUNDANCY FIX: Just update the status, wait to upload text until the end
             doc_coll.update_one(
                 {"_id": ObjectId(document_id)},
                 {"$set": {"status": "CHUNKING"}},
@@ -157,17 +193,23 @@ def start_worker():
                 )
                 continue
 
-            # TYPO & REDUNDANCY FIX: Spelled correctly, no chunks uploaded yet
             doc_coll.update_one(
                 {"_id": ObjectId(document_id)}, {"$set": {"status": "EMBEDDING"}}
             )
 
             points = generate_embeddings(chunks, document_id)
 
-            print(f"💾 Upserting {len(points)} vectors to Qdrant...")
-            qdrant.upsert(collection_name=COLLECTION_NAME, points=points)
+            # Upload to Qdrant in safe batches
+            print(f"💾 Upserting {len(points)} vectors to Qdrant in batches...")
+            UPSERT_BATCH_SIZE = 25
 
-            # FINAL STEP: Upload all the heavy text payloads at once
+            for i in range(0, len(points), UPSERT_BATCH_SIZE):
+                batch = points[i : i + UPSERT_BATCH_SIZE]
+                qdrant.upsert(collection_name=COLLECTION_NAME, points=batch)
+                print(
+                    f"   ↳ Uploaded points {i + 1} to {min(i + UPSERT_BATCH_SIZE, len(points))}..."
+                )
+
             doc_coll.update_one(
                 {"_id": ObjectId(document_id)},
                 {
@@ -180,6 +222,13 @@ def start_worker():
             )
             print(f"✅ Document {document_id} fully indexed.\n")
 
+        # 3. Handle expected socket timeout and reconnection without crashing the log
+        except TimeoutError:
+            continue
+        except ConnectionError as ce:
+            print(f"⚠️ Redis connection blip: {ce}. Retrying in 2 seconds...")
+            time.sleep(2)
+            continue
         except Exception as e:
             print(f"❌ Worker Error: {e}")
             if document_id:
@@ -190,6 +239,7 @@ def start_worker():
                     )
                 except Exception as db_e:
                     print(f"❌ Failed to update MongoDB with error state: {db_e}")
+            time.sleep(2)
 
 
 if __name__ == "__main__":

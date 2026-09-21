@@ -3,7 +3,6 @@ import { chatWithNyayaSathi } from '../controllers/chat.controller.js'; // Adjus
 
 const router = Router();
 
-// Add this alongside your existing upload routes
-router.post('/chat', chatWithNyayaSathi);
+router.post('/', chatWithNyayaSathi);
 
 export default router;
